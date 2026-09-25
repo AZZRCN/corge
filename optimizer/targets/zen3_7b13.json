@@ -1,0 +1,149 @@
+{
+  "schema": 1,
+  "name": "zen3_7b13",
+  "description": "AMD EPYC 7B13 (Milan, Zen3) 单核。来源：Agner Fog Zen3 表 + 用户提供的 7B13 指令周期对照表（估算参照，非实测）+ Zen3 公开缓存延迟量级。2026-09-13 定稿为优化器唯一默认目标约束。",
+  "arch": "znver3",
+  "penalty_table": "zen3_penalty.json",
+  "capabilities": [
+    "sse2",
+    "sse4_2",
+    "avx",
+    "avx2",
+    "bmi",
+    "bmi2",
+    "adx",
+    "mulx",
+    "fma",
+    "popcnt",
+    "lzcnt",
+    "movbe"
+  ],
+  "_capabilities_note": "Zen3 (znver3) 实际支持的 ISA 能力清单。注意：Zen3 无 AVX-512，故不列出 avx512*。mutator 能力闸门据此过滤，换平台只换此 JSON（如 avx512 平台补 avx512f 等即可）。",
+  "clock": {
+    "assumed_ghz": 2.25,
+    "_semantics": "7B13 基频 2.25GHz（boost 至 2.9 不假定，墙钟估算按固定频率）。wall_ns = total_cycles / assumed_ghz"
+  },
+  "div_unit": {
+    "div8_latency": 10,
+    "div16_latency": 12,
+    "div32_latency": 14,
+    "div64_latency": 20,
+    "div64_rpt": 20,
+    "_semantics": "Zen3 整数除法（有符号）延迟 8/16/32/64 位 = 10/12/14/20c，无符号约快 1c；吞吐与延迟同量级（非全流水，独占除法器）。来源：Wikichip Zen3 页（2026-09-13 查证）。div64_rpt=20 为保守同值。"
+  },
+  "branch": {
+    "mispredict_penalty": 17,
+    "_semantics": "Zen3 分支误预测惩罚量级 ~13-20c，取中值 17c（估算，未实测）。仅对数据依赖分支计数。"
+  },
+  "abi": "linux-gnu",
+  "_abi_note": "部署目标为 Ubuntu/EPYC（linux-gnu ABI）。Windows mingw 本机编译属 windows-gnu ABI，寄存器分配不同，其静态数字只能作近似口径；部署口径须走 remote_ssh/cross 通道。",
+  "toolchains": {
+    "local": {
+      "kind": "local",
+      "abi": "windows-gnu",
+      "cc": "g++",
+      "accuracy": "approx"
+    },
+    "remote_ssh": {
+      "kind": "remote_ssh",
+      "abi": "linux-gnu",
+      "host": "azzr@192.168.1.55",
+      "cc": "g++",
+      "accuracy": "deployment"
+    },
+    "cross": {
+      "kind": "cross",
+      "abi": "linux-gnu",
+      "cc": "x86_64-linux-gnu-g++",
+      "accuracy": "deployment"
+    }
+  },
+  "isa": {
+    "avx": true,
+    "avx2": true,
+    "sse4_2": true,
+    "bmi1": true,
+    "bmi2": true,
+    "adx": true,
+    "clmul": true,
+    "vector_width_bits": 256,
+    "mul_width_bits": 64,
+    "gpr_width_bits": 64,
+    "note": "adx→mulx/adcx/adox 大数运算核心；vector_width=256 是 SIMD 改写宽度上限"
+  },
+  "cache": {
+    "L1": {
+      "size_bytes": 32768,
+      "line_bytes": 64,
+      "latency": 4,
+      "ways": 8
+    },
+    "L2": {
+      "size_bytes": 524288,
+      "line_bytes": 64,
+      "latency": 16,
+      "ways": 8
+    },
+    "L3": {
+      "size_bytes": 33554432,
+      "line_bytes": 64,
+      "latency": 46,
+      "ways": 8,
+      "note": "单 CCX 32MB，跨 CCX 更高"
+    },
+    "dram": {
+      "latency": 288,
+      "note": "量级估计 ~70ns @ ~4GHz 量级换算，未实测"
+    }
+  },
+  "miss_penalty": {
+    "L1": 0,
+    "L2": 12,
+    "L3": 42,
+    "DRAM": 242,
+    "unknown": 12,
+    "_semantics": "累加口径：L2=12 指 L1 miss 但 L2 命中的总额外周期；L3=42 指 L1+L2 双 miss 到 L3 命中；DRAM=242 指一路 miss 到内存。统一取代旧 cost_local(30/200) 与 cache_pass(42/242) 两套不一致数字。"
+  },
+  "miss_prob": {
+    "L1": 0.0,
+    "L2": 0.15,
+    "L3": 0.5,
+    "DRAM": 0.9,
+    "unknown": 0.3,
+    "_semantics": "静态粗估：工作集驻留某层级时单次访问实际产生该层级 miss 的概率（流式访问+硬件预取下 L2/L3 真实 miss 率远低于此，此处是保守上界）"
+  },
+  "prefetcher": {
+    "hw_l1_stream": true,
+    "hw_l1_stride": true,
+    "hw_l2_stream": true,
+    "sw_distance_divisor": 8,
+    "sw_min_line_elems": 8,
+    "stream_miss_prob_factor": 0.4,
+    "nonstream_penalty_cycles": 1.0,
+    "_semantics": "sw_distance: 软件预取建议距离 = miss_penalty/divisor，下限 = line_bytes/elem_bytes。stream_miss_prob_factor: 检测到顺序流模式且有软件预取时，miss_prob 乘此系数（预取隐藏延迟）。nonstream_penalty: 无流模式（指针追踪/随机访问）强行插入 prefetch 的每条额外惩罚（多占发射槽+MSHR 污染）。"
+  },
+  "throughput": {
+    "_meta": "每指令资源吞吐周期(1/每周期指令数)。来源: Agner Fog Instruction Tables Zen3 量级; DIV 吞吐数据依赖(操作数大小相关), 19c 为标称值, 未实测——VM 校准报告见 profiler/vm_calibrate.md",
+    "alu_scalar": 0.34,
+    "alu_ymm": 0.5,
+    "load": 0.5,
+    "store": 1.0,
+    "jcc": 0.5,
+    "div64": 19.0,
+    "div32": 7.0
+  },
+  "mem_model": {
+    "mlp_L2": 12,
+    "mlp_L3": 10,
+    "mlp_DRAM": 12,
+    "_semantics": "miss 并发度(MLP, 未实测, Agner/Wikichip 量级): 独立 miss 借 MSHR 同时在途, service_time = lat * ceil(k/MLP); 依赖链式访问(指针追踪) MLP=1 强制串行. 净 stall = max(0, service - compute_overlap).",
+    "chase_mlp": 1,
+    "chase_note": "依赖式访存(gather-on-self/指针追踪)无法重叠, 每一路 miss 全额暴露",
+    "prefetch_arrival": {
+      "model": "stall_excess = max(0, lat - distance * iter_cycles)",
+      "hw_stream_note": "硬件流预取器稳态全隐藏, 仅首触暴露一次(摊销, 稳态模型计 0)",
+      "sw_factor_steady": 0.25,
+      "_semantics": "软件预取: 注入距离 D 乘每迭代 cycles 若 >= miss 延迟则隐藏; 否则差额暴露"
+    }
+  }
+}

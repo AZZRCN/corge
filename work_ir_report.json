@@ -1,0 +1,28 @@
+{
+  "date": "2026-08-23",
+  "vm": "192.168.1.66 (Ubuntu VMware)",
+  "compiler": "g++ -O3 -march=znver3 -std=c++17 -no-pie",
+  "profiler": "valgrind-3.26.0 callgrind (--instr-atstart=yes, summary: Ir)",
+  "note": "callgrind 软件计数，不受 VM 上 xpu2cuda/recoder/WIN11 负载影响（非硬件 PMU）。两次运行 Ir 完全一致，确定性好。",
+  "inputs": {
+    "hex": "vm_hex_big.in (9 queries, limb path, ~100k-300k bit)",
+    "dec": "vm_dec_big.in (7 queries, base-10^9 path, ~10k-500k decimal digits)"
+  },
+  "results": {
+    "hex": {
+      "base_ir": 3586466,
+      "opt_ir": 3586452,
+      "delta_ir": -14,
+      "delta_pct": -0.0004,
+      "verdict": "no_change (optimizer round-1 收敛，防假阳性跳过已 SIMD 基线)"
+    },
+    "dec": {
+      "base_ir": 53013012,
+      "opt_ir": 53013133,
+      "delta_ir": 121,
+      "delta_pct": 0.0002,
+      "verdict": "no_change (dec_short_parse/fmt 确定性等价改写，Ir 噪声级)"
+    }
+  },
+  "conclusion": "当前 4 条规则对生产级手调代码 Ir 收益为零。optimizer 工程闭环已全验证（编译+bytecmp gate+callgrind Ir 均通）。需更激进的 high-risk SIMD 规则（如 DEC parse_dec_limbs 批量 SIMD 化）才能降 Ir。"
+}

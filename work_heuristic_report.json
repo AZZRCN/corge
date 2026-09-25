@@ -1,0 +1,37 @@
+{
+  "date": "2026-08-23",
+  "vm": "192.168.1.66 (Ubuntu VMware, callgrind-3.26 summary: Ir)",
+  "compiler": "g++ -O3 -g -std=c++17 -march=znver3 -no-pie -Wl,-z,max-page-size=2097152",
+  "method": "HeuristicSearcher: 变异算子 + VM bytecmp 闸门 + VM callgrind Ir 反馈 + (1+λ) 进化收敛",
+  "fixes_this_session": [
+    "heuristic_search.py: 补 re/typing import（_extract_ctx 用 re 原 NameError）",
+    "callgrind.py: 修 _FN_RE 提取真函数名（fn=(ID) name 格式）",
+    "callgrind.py: 重写 parse_callgrind 处理 positions:line 相对偏移 cost，self_ir 不再全 0",
+    "heuristic_search.py: _extract_ctx 改用 source_lines 行号反查函数（_fn_of_line 排除 if/for/while）",
+    "heuristic_search.py: 远程模式 _ir 跳过本地 compile（Windows 端 HEX alignas(2M) 超限），直接 collect_remote",
+    "callgrind.py: cxx 加 -Wl,-z,max-page-size=2097152（HEX hugepage 对齐编译通过）",
+    "heuristic_search.py: 新增 _gate_remote（VM 上编译两 bin 对比 stdout bytecmp 闸门）",
+    "mutators.py: m_prefetch 脱离 ctx，全局找热循环指针"
+  ],
+  "results": {
+    "dec": {
+      "baseline_ir": 53013229,
+      "final_ir": 52862127,
+      "delta_pct": -0.285,
+      "winning_mut": "pragma_target(avx2,fmt_u128)",
+      "verdict": "唯一有效变异；其余 safe/high-risk 算子对 -O3 -march=znver3 零收益"
+    },
+    "hex": {
+      "baseline_ir": 5852579,
+      "final_ir": 5852571,
+      "delta_pct": -0.0001,
+      "winning_mut": "pragma_target(avx2,bz_divide)",
+      "verdict": "噪声级；HEX FFT/除法内核已极致优化"
+    }
+  },
+  "conclusion": "启发式搜索框架完整可用（变异+bytecmp+Ir 反馈+收敛全验证）。但对生产级手调代码，浅层文本变异 Ir 空间极小（DEC 仅 -0.285%）。要更大降幅必须结构性算法变更（换 limb base / NTT 替代 Karatsuba / 内部基底改造），超出文本变异算子范畴——属用户授权的高风险结构性改造，需单独立项。",
+  "artifacts": {
+    "dec_best": "D:/avx2_opt/work_hs_dec_long.cpp (52862127 Ir)",
+    "hex_best": "D:/avx2_opt/work_hs_hex_best.cpp (5852571 Ir)"
+  }
+}

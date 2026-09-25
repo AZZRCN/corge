@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.pyc
+
+# Build / test artifacts
+*.exe
+*.o
+*.obj
+*.bin
+*.out
+*.log
+
+# Experiment working dirs (VM artifacts, binaries, receipts — too heavy for git)
+_refs/
+outputs/
+vm_ir/
+profiler/work/
+optimizer/regress/out/
+gcc_m/work/
+
+# Large generated test inputs (case library lives locally)
+*.in
+hexadd_in_big.txt
+
+# Scratch files
+_*
+tmp_*
+
+# Optimizer-generated target variants (derived artifacts)
+target_*.cpp
+
+# VM connection config (local only)
+vm_config.json

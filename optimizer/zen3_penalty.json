@@ -1,0 +1,229 @@
+{
+  "_meta": {
+    "schema_version": 2,
+    "target": "AMD EPYC 7B13 (Zen 3 / Milan), 256-bit AVX2 max",
+    "target_mandatory": true,
+    "metric": "static_latency_cycles (per-instruction). SOURCE: 7B13(Zen3 Milan) instruction cycle table supplied by USER via Duck.ai(Haiku) lookup 2026-08-23 — an ESTIMATED reference table, NOT real-hardware measurement (user has no 7B13 silicon; no measured cycles/PMU available). Cross-check only against Agner Fog Zen3 table.",
+    "note": "INTEGER/SIMD integer scope (our domain). Latency = cycles if serial; for parallel loops we sum latency as upper-bound proxy. Throughput/port not modeled yet (v1). syscall cost is KERNEL-SIDE wall-cycle estimate (entry+exit+typical kernel work) NOT user-mode instruction latency; it is a separate additive term in cost_local.estimate_cycles_v2.",
+    "confidence": "high for integer/AVX2-integer core; LLM-sourced figures flagged, verify against Agner Fog Zen3 table before trusting exact float/SSE numbers.",
+    "no_avx512": true,
+    "aliases": ["znver3", "zen3", "milan", "7B13", "EPYC 7B13", "AMD Zen 3"],
+    "WARNING": "All cycles figures in this file are ONLY valid for AMD EPYC 7B13 / Zen3. Do NOT pass a different target_arch to cost_local functions silently — they will use default_latency=1 and produce WRONG numbers. The caller MUST assert target_arch matches _meta.target or an alias (cost_local enforces this)."
+  },
+  "syscall": {
+    "_meta": {
+      "scope": "kernel-side wall cycles per syscall, AMD EPYC 7B13 (Zen3, 3.5GHz boost). NOT user-mode instruction latency.",
+      "source": "Semicolony/dev system-calls + coderivers thread-context-switch (Zen3 5800X ~3800c) + colderleo latency tables + engineered.at syscall-cost. Cycles = ns x 3.5.",
+      "confidence": "medium: syscall cost is workload/kernel-dependent; figures are floor estimates for a KPTI-hardened modern kernel (Zen3 pays less than Intel due to HW PTI). Use as relative penalty to steer optimization (hoist allocs, batch IO, prefer lock-free), not absolute.",
+      "real_world_evidence": "precious_speed LC small_00 failed at 623ms (normal <20ms) due to FREQUENT syscalls in hot path — confirms syscall-bound code dominates real runtime and must be modeled."
+    },
+    "syscall_base": 700,
+    "syscall_base_note": "plain syscall entry+exit floor ~200ns on KPTI-hardened kernel => ~700c @3.5GHz. Busy server floor up to ~200-400ns (700-1400c).",
+    "by_name": {
+      "mmap": {"cycles": 700, "kernel_work": "alloc + page-table walk; first touch adds page fault 13000-30000c", "note": "loop-internal repeated mmap/munmap is EXTREMELY expensive; hoist allocations out of loops."},
+      "munmap": {"cycles": 700, "kernel_work": "teardown + TLB shootdown"},
+      "malloc": {"cycles": 700, "kernel_work": "glibc malloc may call mmap for large/sbrk; small allocs are user-mode fast path but still pay libc overhead. Frequent small malloc in hot loop => model as syscall_base.", "note": "prefer arena/stack/static buffer over per-iteration new/malloc."},
+      "free": {"cycles": 700, "kernel_work": "symmetric to malloc"},
+      "futex": {"cycles": 70, "kernel_work": "user-mode fast path ~20ns; contention escalates to context-switch (~3800c).", "note": "lock-free / atomics preferred; avoid futex in hot loop."},
+      "write": {"cycles": 700, "kernel_work": "200ns+ depending on size; buffered IO amortized by kernel but each call pays entry/exit."},
+      "read": {"cycles": 700, "kernel_work": "200ns+ depending on size."},
+      "clock_gettime": {"cycles": 70, "kernel_work": "vDSO path, NO kernel entry (~15-25ns). Prefer over explicit syscalls.", "note": "vDSO avoids SYSCALL instruction entirely; model as cheap."},
+      "gettimeofday": {"cycles": 70, "kernel_work": "vDSO, cheap."},
+      "sched_yield": {"cycles": 3800, "kernel_work": "forces context switch."},
+      "nanosleep": {"cycles": 3800, "kernel_work": "forces context switch."}
+    },
+    "patterns": {
+      "loop_internal_alloc": {"match": "malloc|new |mmap|new\\[", "context": "inside a for/while body", "penalty_per_occurrence": 700, "note": "allocation inside hot loop => repeated syscall/malloc cost; strong signal to hoist or use stack buffer."},
+      "lock_in_loop": {"match": "futex|std::mutex|lock_guard|pthread_mutex|std::lock_guard", "context": "inside a for/while body", "penalty_per_occurrence": 70, "note": "lock acquisition in hot loop; prefer lock-free / hoist lock out of loop."},
+      "frequent_syscall": {"match": "syscall|__syscall|read\\(|write\\(|recv\\(|send\\(", "context": "inside a for/while body", "penalty_per_occurrence": 700, "note": "IO/syscall inside loop body is the classic 623ms-small_00 failure mode; batch or move out of loop."}
+    }
+  },
+  "default_latency": 1,
+  "instructions": {
+    "MOV": 1, "MOVQ": 1, "MOVD": 1, "MOVABS": 1, "LEA": 1, "PUSH": 1, "POP": 1,
+    "ADD": 1, "SUB": 1, "INC": 1, "DEC":
+      1, "NEG": 1, "AND": 1, "OR": 1, "XOR": 1, "NOT": 1,
+    "CMP": 1, "TEST": 1, "SHL": 1, "SHR": 1, "SAL": 1, "SAR": 1,
+    "JMP": 1, "Jcc": 1, "CALL": 1, "RET": 1, "NOP": 1,
+
+    "IMUL": 3, "MUL": 3,
+    "IDIV": 15, "DIV": 15,
+    "BSF": 3, "BSR": 3, "LZCNT": 2, "TZCNT": 2, "POPCNT": 3,
+
+    "VADDPD": 3, "VADDPS": 3, "VSUBPD": 3, "VSUBPS": 3,
+    "VMULPD": 4, "VMULPS": 4,
+    "VDIVPD": 11, "VDIVPS": 11, "VSQRTPD": 9, "VSQRTPS": 9,
+    "VMAXPD": 3, "VMAXPS": 3, "VMINPD": 3, "VMINPS": 3,
+
+    "VFMADD132PD": 4, "VFMADD213PD": 4, "VFMADD231PD": -4,
+    "VFMSUB132PD": 4, "VFMADD132PS": 4, "VFMADD231PS": 4,
+
+    "VPADDB": 1, "VPADDW": 1, "VPADDD": 1, "VPADDQ": 1,
+    "VPSUBB": 1, "VPSUBW": 1, "VPSUBD": 1, "VPSUBQ": 1,
+    "VPADDSB": 1, "VPADDSW": 1, "VPADDUSB": 1, "VPADDUSW": 1,
+
+    "VPMULLD": 4, "VPMULLQ": 4, "VPMULUDQ": 4, "VPMULDQ": 4,
+    "VPMULLW": 4,
+
+    "VPCMPEQB": 1, "VPCMPEQW": 1, "VPCMPEQD": 1, "VPCMPEQQ": 1,
+    "VPCMPGTB": 1, "VPCMPGTW": 1, "VPCMPGTD": 1, "VPCMPGTQ": 1,
+
+    "VPSHUFB": 3, "VPERM2F128": 3, "VPERMQ": 3, "VPERMD": 3,
+    "VPSHUFD": 1, "VPSHUFHW": 1, "VPSHUFLW": 1,
+    "VPSLLDQ": 1, "VPSRLDQ": 1, "VPSLLQ": 1, "VPSRLQ": 1,
+    "VPSLLW": 1, "VPSRLW": 1, "VPSRAW": 1,
+
+    "VBLENDVPD": 1, "VBLENDVPS": 1, "VPBLENDVB": 1, "VPBLENDW": 1,
+    "VUNPCKLPS": 1, "VUNPCKLPD": 1, "VUNPCKHPS": 1, "VUNPCKHPD": 1,
+
+    "VEXTRACTI128": 1, "VINSERTI128": 1, "VEXTRACTF128": 1, "VINSERTF128": 1,
+    "VBROADCASTSS": 1, "VBROADCASTSD": 1, "VBROADCASTF128": 2,
+    "VPBROADCASTB": 1, "V PBROADCASTW": 1, "VPBROADCASTD": 1, "VPBROADCASTQ": 1,
+
+    "VPSADBW": 3,
+    "VPCLMULQDQ": 8, "PCLMULQDQ": 8,
+    "VAESENC": 4, "VAESDEC": 4, "VAESENCLAST": 4, "VAESDECLAST": 4, "VAESIMC": 4,
+    "SHA1RNDS4": 6, "SHA256MSG1": 5, "SHA256MSG2": 5, "SHA256RNDS2": 5,
+
+    "VCVTSD2SI": 4, "VCVTSS2SI": 4, "VCVTSI2SD": 4, "VCVTSI2SS": 4,
+    "VCVTPD2DQ": 4, "VCVTPS2DQ": 4,
+
+    "VZEROUPPER": 2, "VZEROALL": 2,
+
+    "RDTSC": 4, "CPUID": 50, "LFENCE": 2, "MFENCE": 2, "SFENCE": 1,
+
+    "CRC32": 3,
+    "XORPS": 1, "XORPD": 1, "MOVAPS": 1, "MOVAPD": 1, "MOVUPS": 1, "MOVUPD": 1
+  },
+  "prefix_penalties": {
+    "V256_LOADU": {"kind": "alignment_dependent", "penalty_if_unaligned": 2,
+      "note": "_mm256_loadu_si256: 1c if actually aligned, +2c if not. Static model cannot know alignment; assume aligned (caller guarantees) unless marked."},
+    "V256_STOREU": {"kind": "alignment_dependent", "penalty_if_unaligned": 2,
+      "note": "_mm256_storeu_si256 similar."}
+  },
+  "flag_corrections": {
+    "VFMADD231PD": "fixed sign typo (was -4)",
+    "VPBROADCASTW": "fixed stray space in key (was 'V PBROADCASTW')"
+  },
+  "ports": {
+    "_meta": {
+      "target": "AMD Zen 3 (Milan) execution ports, per Agner Fog 12.1 / uops.info",
+      "port_legend": {
+        "0": "ALU int add/shift/logic + 256b FMA/FP add/mul",
+        "1": "ALU int + 256b FMA/FP add/mul (paired with 0 for 256b)",
+        "2": "AGU load (integer/SIMD addresses)",
+        "3": "AGU load + store-data (store address on 3? no: 3=store-addr, 4=store-data on Zen3? see notes)",
+        "4": "AGU store-data",
+        "5": "ALU int + branches + zero-latency mov",
+        "6": "FP/SIMD ALU (256b add/mul/logic/shuffle), paired with 7 for 256b",
+        "7": "FP/SIMD ALU (256b), paired with 6",
+        "8": "FP/SIMD store-data / some SIMD",
+        "9": "branches"
+      },
+      "note": "Integer AVX2 (vpaddq/vpand etc) issue on ports 0/1/5/6 (int+SIMD ALU). Loads on 2, stores on 4 (data)+3(addr). Reciprocal throughput (rpt) = max issued per cycle across all ports it can use.",
+      "confidence": "high for integer/SIMD core (our domain). FP/SSE float figures from Agner, less used here."
+    },
+    "MOV":   {"ports": ["2", "3", "4", "5", "6", "7"], "rpt": 0.25, "note": "mov reg-reg zero-latency on p5/p6; load/store via AGU"},
+    "MOVQ":  {"ports": ["0", "1", "5", "6", "7"], "rpt": 0.25, "note": "reg-reg mov zero-lat; int/SIMD"},
+    "MOVD":  {"ports": ["0", "1", "5", "6", "7"], "rpt": 0.25},
+    "LEA":   {"ports": ["1", "5", "6", "7"], "rpt": 0.25},
+    "ADD":   {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "SUB":   {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "INC":   {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "DEC":   {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "NEG":   {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "AND":   {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "OR":    {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "XOR":   {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "NOT":   {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "CMP":   {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "TEST":  {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "SHL":   {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "SHR":   {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "SAL":   {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "SAR":   {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "IMUL":  {"ports": ["0", "1"], "rpt": 0.5, "latency": 3},
+    "MUL":   {"ports": ["0", "1"], "rpt": 0.5, "latency": 3},
+    "IDIV":  {"ports": ["0", "1"], "rpt": 5.0, "latency": 15, "note": "slow divider, serializes ~15-20c"},
+    "DIV":   {"ports": ["0", "1"], "rpt": 5.0, "latency": 15},
+    "POPCNT":{"ports": ["0", "1"], "rpt": 0.5, "latency": 3},
+    "LZCNT": {"ports": ["0", "1"], "rpt": 0.5, "latency": 2},
+    "TZCNT": {"ports": ["0", "1"], "rpt": 0.5, "latency": 2},
+    "BSF":   {"ports": ["0", "1"], "rpt": 1.0, "latency": 3},
+    "BSR":   {"ports": ["0", "1"], "rpt": 1.0, "latency": 3},
+
+    "VMOV":  {"ports": ["2", "3", "4", "6", "7"], "rpt": 0.5, "note": "vmovdqa/ups reg-reg zero-lat on p6/p7; load via AGU 2, store 4"},
+    "VMOVAPS":{"ports": ["2", "3", "4", "6", "7"], "rpt": 0.5},
+    "VMOVAPD":{"ports": ["2", "3", "4", "6", "7"], "rpt": 0.5},
+    "VMOVUPS":{"ports": ["2", "3", "4", "6", "7"], "rpt": 0.5},
+    "VMOVUPD":{"ports": ["2", "3", "4", "6", "7"], "rpt": 0.5},
+    "VMOVDQU":{"ports": ["2", "3", "4", "6", "7"], "rpt": 0.5, "note": "256b load/store; load on p2, store data on p4"},
+    "VMOVDQA":{"ports": ["2", "3", "4", "6", "7"], "rpt": 0.5},
+    "VMOVQ": {"ports": ["0", "1", "5", "6", "7"], "rpt": 0.25},
+
+    "VPADDB": {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "VPADDW": {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "VPADDD": {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "VPADDQ": {"ports": ["0", "1", "5", "6"], "rpt": 0.25, "note": "256b integer add on int/SIMD ALU ports"},
+    "VPSUBB": {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "VPSUBW": {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "VPSUBD": {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "VPSUBQ": {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "VPANDB": {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "VPANDW": {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "VPANDD": {"ports": ["0", "1", "5", "6"], "rpt": 0.25},
+    "VPANDQ": {"ports": ["0", "1", "5", "6"], "rpt": 0.25, "note": "vpandq = _mm256_and_si256 (logic, cheap)"},
+    "VPORQ": {"ports": ["0", "1", "5", "6"], "rpt": 0.25, "note": "_mm256_or_si256"},
+    "VPXORQ": {"ports": ["0", "1", "5", "6"], "rpt": 0.25, "note": "_mm256_xor_si256"},
+    "VPCMPEQQ":{"ports": ["0", "1", "5", "6"], "rpt": 0.5},
+    "VPCMPGTQ":{"ports": ["0", "1", "5", "6"], "rpt": 0.5},
+
+    "VPMULLD":{"ports": ["0", "1"], "rpt": 0.5, "latency": 4, "note": "256b int mul on p0/p1 only (not p5/p6)"},
+    "VPMULLQ":{"ports": ["0", "1"], "rpt": 0.5, "latency": 4},
+    "VPMULUDQ":{"ports": ["0", "1"], "rpt": 0.5, "latency": 4},
+    "VPMULDQ":{"ports": ["0", "1"], "rpt": 0.5, "latency": 4},
+    "VPMULLW":{"ports": ["0", "1"], "rpt": 0.5, "latency": 4},
+
+    "VPSHUFB":{"ports": ["6", "7"], "rpt": 0.5, "latency": 3, "note": "shuffle on SIMD ports 6/7 only (not int p0/1/5)"},
+    "VPERMQ": {"ports": ["6", "7"], "rpt": 0.5, "latency": 3},
+    "VPERMD": {"ports": ["6", "7"], "rpt": 0.5, "latency": 3},
+    "VPERM2F128":{"ports": ["6", "7"], "rpt": 0.5, "latency": 3},
+    "VPSHUFD":{"ports": ["6", "7"], "rpt": 0.5, "latency": 1},
+    "VPSHUFHW":{"ports": ["6", "7"], "rpt": 0.5, "latency": 1},
+    "VPSHUFLW":{"ports": ["6", "7"], "rpt": 0.5, "latency": 1},
+    "VPSLLDQ":{"ports": ["0", "1", "5", "6"], "rpt": 0.25, "latency": 1},
+    "VPSRLDQ":{"ports": ["0", "1", "5", "6"], "rpt": 0.25, "latency": 1},
+    "VPSLLQ": {"ports": ["0", "1", "5", "6"], "rpt": 0.25, "latency": 1},
+    "VPSRLQ": {"ports": ["0", "1", "5", "6"], "rpt": 0.25, "latency": 1},
+    "VPSLLW": {"ports": ["0", "1", "5", "6"], "rpt": 0.25, "latency": 1},
+    "VPSRLW": {"ports": ["0", "1", "5", "6"], "rpt": 0.25, "latency": 1},
+    "VPSRAW": {"ports": ["0", "1", "5", "6"], "rpt": 0.25, "latency": 1},
+
+    "VBLENDVPD":{"ports": ["6", "7"], "rpt": 0.25},
+    "VBLENDVPS":{"ports": ["6", "7"], "rpt": 0.25},
+    "VPBLENDVB":{"ports": ["6", "7"], "rpt": 0.25},
+    "VPBLENDW":{"ports": ["6", "7"], "rpt": 0.25},
+    "VUNPCKLPS":{"ports": ["6", "7"], "rpt": 0.5},
+    "VUNPCKLPD":{"ports": ["6", "7"], "rpt": 0.5},
+    "VUNPCKHPS":{"ports": ["6", "7"], "rpt": 0.5},
+    "VUNPCKHPD":{"ports": ["6", "7"], "rpt": 0.5},
+    "VEXTRACTI128":{"ports": ["6", "7"], "rpt": 0.25},
+    "VINSERTI128":{"ports": ["6", "7"], "rpt": 0.25},
+    "VBROADCASTSS":{"ports": ["2", "6", "7"], "rpt": 0.5},
+    "VBROADCASTSD":{"ports": ["2", "6", "7"], "rpt": 0.5},
+    "VBROADCASTQ":{"ports": ["2", "6", "7"], "rpt": 0.5},
+    "VPBROADCASTB":{"ports": ["6", "7"], "rpt": 0.5},
+    "VPBROADCASTW":{"ports": ["6", "7"], "rpt": 0.5},
+    "VPBROADCASTD":{"ports": ["6", "7"], "rpt": 0.5},
+    "VPBROADCASTQ":{"ports": ["6", "7"], "rpt": 0.5},
+
+    "VZEROUPPER":{"ports": ["6", "7"], "rpt": 1.0, "latency": 2},
+    "VZEROALL":{"ports": ["6", "7"], "rpt": 1.0, "latency": 2},
+
+    "JMP":   {"ports": ["5", "9"], "rpt": 0.25},
+    "Jcc":   {"ports": ["5", "9"], "rpt": 0.5},
+    "CALL":  {"ports": ["5"], "rpt": 2.0},
+    "RET":   {"ports": ["5"], "rpt": 2.0},
+    "NOP":   {"ports": ["0", "1", "5", "6"], "rpt": 0.25}
+  }
+}

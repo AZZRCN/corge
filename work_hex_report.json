@@ -1,0 +1,15 @@
+{
+  "target_arch": "znver3",
+  "target_hint": "hex_add",
+  "remote": false,
+  "baseline_ir": 0,
+  "final_ir": 0,
+  "rounds": [
+    {
+      "round": 1,
+      "accepted": [],
+      "ir": 0
+    }
+  ],
+  "best_out": "D:/avx2_opt/work_hex_add_opt.cpp"
+}
